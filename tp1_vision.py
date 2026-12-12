@@ -453,16 +453,29 @@ def _(mo):
     return
 
 
-@app.function
-def retirer_tete(modele):
-    """Remplace la couche de classification par nn.Identity() et renvoie le modèle."""
-    # TODO 1 : trouvez la tête de classification et remplacez-la par nn.Identity().
-    # La même fonction doit marcher pour les trois modèles.
-    raise NotImplementedError("À compléter")
+@app.cell
+def _(tp):
+    {m: [n for n, _ in tp.charger_modele(m).named_children()] for m in ["resnet18", "efficientnet_b0", "deit_tiny"]}
+    return
+
+
+@app.cell
+def _(nn):
+    def retirer_tete(modele):
+        """Remplace la couche de classification par nn.Identity() et renvoie le modèle."""
+        if hasattr(modele, "fc"):
+            modele.fc = nn.Identity()
+        elif hasattr(modele, "classifier"):
+            modele.classifier = nn.Identity()
+        elif hasattr(modele, "head"):
+            modele.head = nn.Identity()
+        return modele
+
+    return (retirer_tete,)
 
 
 @app.cell(hide_code=True)
-def _(mo, tests, tp):
+def _(mo, retirer_tete, tests, tp):
     ok_todo1, _affichage = tp.verifier(tests.tests_retirer_tete(retirer_tete), mo)
     _affichage
     return (ok_todo1,)
@@ -486,7 +499,18 @@ def _(mo):
 
 
 @app.cell
-def _(bouton_embeddings, img_tr, img_va, mo, ok_todo1, time, tp, y_tr, y_va):
+def _(
+    bouton_embeddings,
+    img_tr,
+    img_va,
+    mo,
+    ok_todo1,
+    retirer_tete,
+    time,
+    tp,
+    y_tr,
+    y_va,
+):
     tp.bloquer_si(not ok_todo1, mo, "Terminez le TODO 1 pour débloquer cette étape.")
     _noms = ["resnet18", "efficientnet_b0", "deit_tiny"]
     _caches = {n: tp.charger_cache(f"tp1_emb_va_{n}") for n in _noms}
@@ -563,8 +587,8 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
+    1. C'est `efficientnet_b0 + régression logistique` et il n'a pas le plus de paramètres, il a même le moins de paramètres dans son backbone.
+    2. Encore `efficientnet_b0 + régression` logistique dans mon cas car deit prend 1ms de moins (2.7 pour deit contre 3.7 pour efficient) mais il a la meilleur accuracy de 3 points, et vu cette différence et seulement 1ms, `efficientnet_b0 + régression logistique` vaut largement le coup
     """)
     return
 
@@ -592,13 +616,24 @@ def _(mo):
 
 
 @app.cell
-def _():
+def _(np):
     from skimage.feature import hog
 
     def descripteurs_classiques(image):
-        """image : PIL.Image -> vecteur numpy de longueur 1812 (HOG + histogrammes de couleur)."""
-        # TODO 2
-        raise NotImplementedError("À compléter")
+        petite = image.convert("RGB").resize((128, 128))
+
+        # contours, image grayscale, normalisées
+        gris = np.asarray(petite.convert("L")) / 255.0
+        contours = hog(gris, orientations=9, pixels_per_cell=(16, 16), cells_per_block=(2, 2))
+
+        # couleurs, histogrames de 16 tranches pour chacune des 3 couleurs
+        rgb = np.asarray(petite) # (128, 128, 3)
+        histo = []
+        for c in range(3):
+            h, _ = np.histogram(rgb[:, :, c], bins=16, range=(0, 256))
+            histo.append(h / h.sum()) # somme de chaque histo = 1
+
+        return np.concatenate([contours] + histo)
 
     return (descripteurs_classiques,)
 
@@ -674,9 +709,9 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
-    3. ...
+    1. le deep learning est bien meilleur : 94.6 % contre 15.4 %, ce n'est même pas comparable. Il est plus lent (chre moi de seulement 0.7ms c'est même pas 1ms), le coût est largement justifié. PS : mon CPU a 18 cœurs donc potentiellement "un peu trop rapide" pour ce test après avoir comparé avec mes camarades
+    2. je pense que non, HOG décrit les contours de l'image et les histogrammes ses couleurs, or des races proches ont la même silhouette (contour), voire même pelage donc c'est les détails + subtiles qui les différencient
+    3. Contrôler sur une chaîne d'embouteillage que chaque bouteille a bien son bouchon. Il n'y a que 2 classes (avec ou sans), si on a une caméra fixe, et le fond (tapis) couleur fixe, l'éclairage et la position de la bouteille ne changent pas. Le bouchon modifie le contour, ce que HOG capte, et il ajoute une couleur connue (du bouchon), ce que l'histogramme capte, ici baseline suffirait, et tournerait sans difficulté sur une petite machine sans GPU
     """)
     return
 
@@ -1244,6 +1279,7 @@ def _(
     np,
     ok_todo1,
     ok_todo2,
+    retirer_tete,
     tp,
 ):
     tp.bloquer_si(not (ok_todo1 and ok_todo2), mo, "Terminez les TODO 1 et 2 d'abord.")
