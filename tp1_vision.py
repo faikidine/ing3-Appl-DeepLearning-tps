@@ -709,9 +709,20 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. le deep learning est bien meilleur : 94.6 % contre 15.4 %, ce n'est même pas comparable. Il est plus lent (chre moi de seulement 0.7ms c'est même pas 1ms), le coût est largement justifié. PS : mon CPU a 18 cœurs donc potentiellement "un peu trop rapide" pour ce test après avoir comparé avec mes camarades
+    1. le deep learning est bien meilleur : 94.6 % contre 15.4 %, ce n'est même pas comparable. Il est plus lent (chre moi de seulement 0.7ms c'est même pas 1ms), le coût est largement justifié. PS : chez moi le réseau a tourné sur le GPU du Mac (mps, choisi automatiquement), alors que la baseline tourne sur le CPU. C'est pour ça que l'écart de temps est si petit comparé à celui de mes camarades.
     2. je pense que non, HOG décrit les contours de l'image et les histogrammes ses couleurs, or des races proches ont la même silhouette (contour), voire même pelage donc c'est les détails + subtiles qui les différencient
     3. Contrôler sur une chaîne d'embouteillage que chaque bouteille a bien son bouchon. Il n'y a que 2 classes (avec ou sans), si on a une caméra fixe, et le fond (tapis) couleur fixe, l'éclairage et la position de la bouteille ne changent pas. Le bouchon modifie le contour, ce que HOG capte, et il ajoute une couleur connue (du bouchon), ce que l'histogramme capte, ici baseline suffirait, et tournerait sans difficulté sur une petite machine sans GPU
+
+    NB :
+
+    | modele | sur GPU | sur CPU (test fait à part) |
+    |---|---|---|
+    | DeiT-tiny | 2,7 ms | **5,3 ms** |
+    | ResNet-18 | 4,2 ms | **12 ms** |
+    | EfficientNet-B0 | 3,7 ms | **101 ms** |
+    | HOG + couleur | – | **2,3 ms** |
+
+    Les conclusions sur la première question change sur la comparison mais je reste sur la psoition où l'écart se justifie.
     """)
     return
 
@@ -744,8 +755,14 @@ def _(mo):
 @app.function
 def geler_backbone(modele, n_etages_degeles):
     """Gèle tout sauf les n derniers étages de modele.features et modele.classifier. Renvoie le modèle."""
-    # TODO 3
-    raise NotImplementedError("À compléter")
+    for p in modele.parameters(): # gele tout
+        p.requires_grad = False
+    if n_etages_degeles > 0: #degele les n derniers étages
+        for p in modele.features[-n_etages_degeles:].parameters():
+            p.requires_grad = True
+    for p in modele.classifier.parameters(): # dégele la tête modele.classifier
+        p.requires_grad = True
+    return modele
 
 
 @app.cell(hide_code=True)
@@ -771,15 +788,23 @@ def _(mo):
     return
 
 
-@app.function
-def creer_optimiseur(modele, lr_tete, lr_backbone):
-    """Renvoie un AdamW avec un learning rate pour la tête et un autre pour le backbone dégelé."""
-    # TODO 4
-    raise NotImplementedError("À compléter")
+@app.cell
+def _(torch):
+    def creer_optimiseur(modele, lr_tete, lr_backbone):
+        """Renvoie un AdamW avec un learning rate pour la tête et un autre pour le backbone dégelé."""
+        tete = list(modele.classifier.parameters())
+        backbone = [p for p in modele.features.parameters() if p.requires_grad]
+
+        groupes = [{"params": tete, "lr": lr_tete}]
+        if backbone:
+            groupes.append({"params": backbone, "lr": lr_backbone})
+        return torch.optim.AdamW(groupes, weight_decay=1e-4)
+
+    return (creer_optimiseur,)
 
 
 @app.cell(hide_code=True)
-def _(mo, ok_todo3, tests, tp):
+def _(creer_optimiseur, mo, ok_todo3, tests, tp):
     tp.bloquer_si(not ok_todo3, mo, "Terminez le TODO 3 d'abord.")
     ok_todo4, _affichage = tp.verifier(tests.tests_optimiseur(creer_optimiseur, geler_backbone), mo)
     _affichage
@@ -803,8 +828,17 @@ def _(mo):
 @app.function
 def entrainer_une_epoque(modele, chargeur, optimiseur, critere, appareil):
     """Entraîne le modèle sur un passage complet du chargeur. Renvoie la perte moyenne (float)."""
-    # TODO 5
-    raise NotImplementedError("À compléter")
+    modele.train()
+    total, n = 0, 0
+    for x, y in chargeur:
+        x, y = x.to(appareil), y.to(appareil)
+        optimiseur.zero_grad()
+        perte = critere(modele(x), y)
+        perte.backward()
+        optimiseur.step()
+        total += perte.item() * len(y)
+        n += len(y)
+    return total / n
 
 
 @app.cell(hide_code=True)
@@ -868,6 +902,7 @@ def _(
     cfg_lr_backbone,
     cfg_lr_tete,
     classes,
+    creer_optimiseur,
     img_tr,
     img_va,
     mo,
@@ -943,12 +978,24 @@ def _(mo):
 
     | Étages dégelés | Époques | LR tête | LR backbone | Accuracy de validation | Durée |
     |---|---|---|---|---|---|
-    | 0 | | | | | |
-    | | | | | | |
+    | 0 | 3 | 3e-3 | 3e-4 | 75.9% | 8s |
+    | 0 | 6 | 1e-3 | 1e-4 | 74.9% | 16s |
+    | 2 | 3 | 3e-3 | 3e-4 | 76.8% | 8s |
+    | 3 | 5 | 3e-3 | 3e-4 | 81.1% | 13s |
+    | 3 | 5 | 1e-3 | 1e-4 | 82.7% | 14s |
+    | 3 | 6 | 1e-3 | 1e-4 | 83.0% | 16s |
+    | 4 | 6 | 1e-3 | 1e-4 | 84.9% | 19s |
 
     Conclusion (à résolution égale, dégeler des étages vaut-il son coût par rapport à la tête seule ? Les écarts
     dépassent-ils l'incertitude de mesure ? Comment le résultat se situe-t-il par rapport au meilleur score de
-    l'étape 4 ? Quelle configuration retenez-vous ?) : ...
+    l'étape 4 ? Quelle configuration retenez-vous ?) :
+
+    - Dégeler vaut bien son coût. À réglages égaux (6 époques, 1e-3 / 1e-4), on passe de 74.9 % avec la tête seule à 84.9 % avec 4 étages dégelés : 10 points de plus pour 4 secondes d'entraînement supplémentaires. La tête seule reste autour de 75 dans mes deux essais.
+    - L'incertitude est d'environ ± 4 points sur 370 images. L'écart de 10 points la dépasse largement, les petits écarts, non : 0 ou 2 étages avec 3 époques (75.9 % et 76.8 %), 5 ou 6 époques (82.7 % et 83.0 %), 3 ou 4 étages (83.0 % et 84.9 %) ça peut être du hasard.
+    - Le résultat est environ 10 points en dessous des 94.6 % d'efficientnet_b0 + régression logistique. Deux raisons probables : les images font 160 px au lieu de 224, et l'entraînement est court.
+    - Config retenue : 4 étages, 6 époques, 1e-3 / 1e-4. C'est le meilleur score de validation
+
+    PS : GPU mps ces temps
     """)
     return
 
@@ -1034,8 +1081,13 @@ def _(mo):
 @app.function
 def paires_les_plus_confondues(matrice, noms, k=5):
     """matrice[i, j] = nombre d'images de classe i prédites j. Renvoie [(nom_i, nom_j, nombre), ...]."""
-    # TODO 6
-    raise NotImplementedError("À compléter")
+    paires = []
+    for i in range(len(noms)): #vraie
+        for j in range(len(noms)): # prédite
+            if i != j and matrice[i, j] > 0:
+                paires.append((noms[i], noms[j], int(matrice[i, j])))
+    paires.sort(key=lambda paire: paire[2], reverse=True) #tri par nb, decroissant
+    return paires[:k]
 
 
 @app.cell(hide_code=True)
@@ -1070,7 +1122,8 @@ def _(mo):
     résolution, modèle) proposeriez-vous pour les réduire ? Elles seraient à évaluer sur la validation, puis sur
     un nouveau jeu de test.
 
-    ...
+    oui sur la plupart. Le modèle confond surtout l'American Pit Bull Terrier avec le Staffordshire Bull Terrier : deux chiens même gabarit presque, à poil court, avec la même tête large. Il confond aussi le Birman et le Ragdoll, deux chats clairs à poil long et aux yeux bleus, etc. une personne non spécialiste ferait les mêmes erreurs.
+    Le spistes pour réduire : (**données**) ajouter + des photos des races confondus; (**resolution**) passer de 160 à 224px pour avoir plus de détails (les confusions sont sur des races très proches visuellemet y'a que plus de détails pour improve) (**modèle**) entrainer plus longtemps ou dégéler plus d'étages
     """)
     return
 
@@ -1110,23 +1163,60 @@ def _(mo):
     return
 
 
-@app.function
-def grad_cam(modele, couche, image, classe=None):
-    """image : tenseur (1, 3, H, W). Renvoie une carte numpy (h, w) dans [0, 1] pour `classe`
-    (par défaut, la classe prédite)."""
-    # TODO 7
-    raise NotImplementedError("À compléter")
+@app.cell
+def _(torch):
+    def grad_cam(modele, couche, image, classe=None):
+        """image : tenseur (1, 3, H, W). Renvoie une carte numpy (h, w) dans [0, 1] pour `classe`
+        (par défaut, la classe prédite)."""
+    
+        garde = {}
+    
+        def garder_gradient(gradient):
+            garde["gradients"] = gradient
+    
+        def garder_sortie(module, entree, sortie):
+            garde["activations"] = sortie
+            sortie.register_hook(garder_gradient)
+    
+        crochet = couche.register_forward_hook(garder_sortie)
+        scores = modele(image)
+        crochet.remove()
+    
+        if classe is None:
+            classe = scores[0].argmax().item()
+        modele.zero_grad()
+        scores[0, classe].backward()
+    
+        activations = garde["activations"][0].detach()
+        poids = garde["gradients"][0].mean(dim=(1, 2))
+        carte = (poids[:, None, None] * activations).sum(dim=0)
+        carte = torch.relu(carte)
+        carte = (carte - carte.min()) / (carte.max() - carte.min() + 1e-8)
+        return carte.cpu().numpy()
+
+    return (grad_cam,)
 
 
 @app.cell(hide_code=True)
-def _(mo, tests, tp):
+def _(grad_cam, mo, tests, tp):
     ok_todo7, _affichage = tp.verifier(tests.tests_gradcam(grad_cam), mo)
     _affichage
     return (ok_todo7,)
 
 
 @app.cell
-def _(classes, ds_test_ft, mo, modele_ft, np, ok_todo7, pred_ft, tp, y_te):
+def _(
+    classes,
+    ds_test_ft,
+    grad_cam,
+    mo,
+    modele_ft,
+    np,
+    ok_todo7,
+    pred_ft,
+    tp,
+    y_te,
+):
     tp.bloquer_si(not ok_todo7, mo, "Terminez le TODO 7 pour appliquer Grad-CAM.")
     for _p in modele_ft.parameters():
         _p.requires_grad_(True)  # nécessaire si une partie du réseau était gelée
@@ -1157,7 +1247,10 @@ def _(mo):
     **Votre réponse :** le modèle regarde-t-il l'animal ou autre chose (fond, coussin, main) ?
     Les erreurs s'expliquent-elles par la zone regardée ?
 
-    ...
+    quand la prédiction est juste, le modèle regarde l'animal, surtout la tête (face du Russian Blue, museau du Ragdoll, tête du Pomeranian, etc...). Quand y'a des erruers, il y a deux cas :
+    - **zone sur la tête, mais race fausse** : (Yorkshire Terrier pris pour Wheaten Terrier, Basset Hound pour un Beagle, par exemple) le modèle regarde au bon endroit, l'erreur vient de la ressemblance (donc plus de données et plus grande résolution peut corriger)
+    - **zone sur le décor ou déborde** : pour le Shiba Inu pris pour un Samoyed, elle couvre une partie du chien mais aussi le sol autour, le chien est blanc, comme un Samoyed, ce qui peut aussi
+      expliquer l'erreur.
     """)
     return
 
@@ -1182,7 +1275,41 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(Image, classes, mo, modele_ft, ok_todo7, plt, televersement, tp):
+def _():
+    #import io as _io
+    #
+    #mo.stop(not televersement.value, mo.md("En attente d'une image."))
+    #tp.bloquer_si(not ok_todo7, mo, "Terminez le TODO 7 d'abord.")
+    #for _p in modele_ft.parameters():
+    #    _p.requires_grad_(True)  # Grad-CAM a besoin des gradients, même si une partie du réseau était gelée
+    #_img = Image.open(_io.BytesIO(televersement.contents())).convert("RGB")
+    #_x = tp.transformation(160)(_img)[None].to(tp.appareil())
+    #_p = modele_ft(_x).softmax(-1)[0].detach().cpu()
+    #_top = _p.topk(3)
+    #_carte = grad_cam(modele_ft, modele_ft.features[-1], _x, classe=int(_top.indices[0]))
+    #_fig, _ax = plt.subplots(1, 2, figsize=(7, 3.4))
+    #_ax[0].imshow(tp.denormaliser(_x[0]))
+    #_ax[1].imshow(tp.superposer(tp.denormaliser(_x[0]), _carte))
+    #for _a in _ax:
+    #    _a.axis("off")
+    #_fig.tight_layout()
+    #mo.hstack([_fig, mo.md("\n".join(f"{k + 1}. **{classes[i]}** : {v:.0%}" for k, (v, i) in
+    #                                 enumerate(zip(_top.values.tolist(), _top.indices.tolist()))))])
+    return
+
+
+@app.cell
+def _(
+    Image,
+    classes,
+    grad_cam,
+    mo,
+    modele_ft,
+    ok_todo7,
+    plt,
+    televersement,
+    tp,
+):
     import io as _io
 
     mo.stop(not televersement.value, mo.md("En attente d'une image."))
@@ -1212,7 +1339,11 @@ def _(mo):
     qui somment toujours à 100 % sur les 37 races, permettent-elles de le détecter ? En service, qu'est-ce qui
     différera des images de test (photos d'utilisateurs, appareils, cadrage) ?
 
-    ...
+    Le modèle renvoie quand même une race, car il ne connaît rien d'autre, je lui ai donné un écureil il a Abyssinian : 63 % et la carte Grad-CAM montre qu'il s'appuie sur le flanc de l'écureuil, et presque pas sur sa tête. Abyssinian est un chat au pelage roux : la couleur et la texture du poil expliquent sans doute cette réponse.
+
+    Les probabilités ne permettent donc pas de détecter une image hors sujet. Elles disent quelle race ressemble le plus à la photo parmi les 37, pas si la photo montre un chat ou un chien. Un seuil suffirait pas : pour rejeter l'écureuil, il faudrait refuser toutes les réponses jusqu'à 63%, et on perdrait environ un tiers des bonnes réponses du test.
+
+    En service, les photos seront prises au téléphone : floues, mal éclairées, avec un animal loin, coupé, ou plusieurs animaux. Il y aura aussi des races qui ne font pas partie des 37. Le score sera donc sans doute plus bas que sur le test.
     """)
     return
 
@@ -1233,13 +1364,13 @@ def _(mo):
     | Rubrique | Votre réponse |
     |---|---|
     | Problème métier | Reconnaître la race d'un animal à partir d'une photo |
-    | Baseline classique et son score (test) | ... |
-    | Modèle retenu et pourquoi | ... |
-    | Métrique principale et score obtenu (test, avec son intervalle à 95 %) | ... |
-    | Coût (temps d'entraînement, temps d'inférence, matériel) | ... |
-    | Principaux cas d'échec | ... |
-    | Le deep learning est-il justifié ici ? | ... |
-    | Déployable en l'état ? Sinon, que manque-t-il ? | ... |
+    | Baseline classique et son score (test) | HOG + couleur + SVM : 10.1 % |
+    | Modèle retenu et pourquoi | EfficientNet-B0, 4 étages dégelés, 6 époques, 1e-3 / 1e-4 : meilleure validation des 7 réglages essayés (84.9 %) |
+    | Métrique principale et score obtenu (test, avec son intervalle à 95 %) | Accuracy 84.1 % sur 555 images, ± 3 points, soit [81.1 ; 87,2] ; les classes sont équilibrées, l'accuracy suffit |
+    | Coût (temps d'entraînement, temps d'inférence, matériel) | 19 s d'entraînement sur le GPU (MBP M5 Pro avec metal mps) ; pour une image seule, environ 7 ms sur GPU et 124 ms sur CPU |
+    | Principaux cas d'échec | Races très proches, et quelques cas d'images hors sujet |
+    | Le deep learning est-il justifié ici ? | Oui : + 74 pts sur le test |
+    | Déployable en l'état ? Sinon, que manque-t-il ? | Pas vraiment, il manque un rejet des images hors sujet, un test sur des photos d'utilisateurs et la latence sur la machine cible |
     """)
     return
 
