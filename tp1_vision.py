@@ -1442,6 +1442,16 @@ def _(
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
+    Sur les défauts d'acier, la baseline obtient 90.8 % et EfficientNet-B0 99.2 % (120 images de validation). Le deep learning reste devant, mais l'écart est beaucoup plus raisonnable : on peut dire que les défauts se distinguent surtout par leurs contours et leur texture, ce que HOG capte bien.
+
+    Les pistes seront traitées par Elyes dans la brique 1 du projet, m'occupe de la brique 3.
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
     **Pistes pour le projet** (le code du projet est un pipeline, dans `projet/`)
 
     1. Remplacez les histogrammes de couleur, redondants sur des images en niveaux de gris (les trois canaux sont
