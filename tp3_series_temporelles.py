@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.25.0"
+__generated_with = "0.25.1"
 app = marimo.App(
     width="medium",
     app_title="TD 3 - Séries temporelles",
@@ -237,8 +237,8 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
+    1. Il y a deux cycles, un premier journalier : sur le graphique par heure, la température est la plus basse vers 6h (environ 1°C **sous** la moyenne) et la plus haute vers 16 h (environ 1.4 °C au-dessus), soit environ 2.4 °C d'écart. Sur le zoom, ce rythme est surtout visible sur la charge (HUFL, en orange) ; la température de l'huile bouge moins régulièrement. Le second est saisonnier : sur deux ans, la température est plus haute en été qu'en hiver. Il y a aussi une tendance à la baisse : le pic de l'été 2016 dépasse 40 °C, celui de 2017 reste sous 30 °C, et en 2018 la courbe ne dépasse presque plus 15 °C. Deux ans c'est trop peu pour savoir si cette baisse est réelle ou exceptionnelle mais la tendance semble se dessiner effectivement
+    2. Non. Sur le premier graphique, la température est entre 20 et 45 °C au début (été 2016) et autour de 5 à 15 °C à la fin (printemps 2018). C'est un problème, car le modèle apprend sur la première année, plus chaude, puis il est testé sur la fin, plus froide. Il risque donc de prévoir des températures trop élevées. On peut tenter de limiter ce problème en normalisant chaque fenêtre avec sa propre moyenne : le modèle apprend alors les variations autour du niveau récent (et non les valeurs brutes).
     """)
     return
 
@@ -262,8 +262,13 @@ def _(mo):
 @app.function
 def decouper_et_normaliser(valeurs, n_train, n_val, n_test):
     """Découpage chronologique puis normalisation avec les statistiques de l'entraînement."""
-    # TODO 1
-    raise NotImplementedError("À compléter")
+    train = valeurs[:n_train]
+    val = valeurs[n_train:n_train + n_val]
+    test = valeurs[n_train + n_val:n_train + n_val + n_test]
+    moyenne = train.mean(axis=0)
+    ecartType = train.std(axis=0)
+    return ((train - moyenne) / ecartType, (val - moyenne) / ecartType,
+            (test - moyenne) / ecartType, moyenne, ecartType)
 
 
 @app.cell(hide_code=True)
@@ -294,8 +299,15 @@ def _(mo):
 def _(np):
     def creer_fenetres(serie, taille_entree, horizon):
         """Série 1D -> X (N, taille_entree), Y (N, horizon)."""
-        # TODO 2
-        raise NotImplementedError("À compléter")
+        N = len(serie) - taille_entree - horizon + 1
+        X, Y = [], []
+    
+        for i in range(N):
+            fin = i + taille_entree
+            X.append(serie[i:fin])
+            Y.append(serie[fin:fin + horizon])
+        return np.array(X), np.array(Y)
+
     return (creer_fenetres,)
 
 
@@ -356,13 +368,13 @@ def _(mo):
 def _(np):
     def prevision_naive(X, horizon):
         """Répète la dernière valeur observée."""
-        # TODO 3a
-        raise NotImplementedError("À compléter")
+        return np.repeat(X[:, -1:], horizon, axis=1)
 
     def prevision_saisonniere(X, horizon, periode=24):
         """Recopie ce qui s'est passé une période plus tôt (horizon <= periode)."""
-        # TODO 3b
-        raise NotImplementedError("À compléter")
+        debut = X.shape[1] - periode # 96 - 24 = 72
+        return X[:, debut:debut + horizon]
+
     return prevision_naive, prevision_saisonniere
 
 
@@ -435,7 +447,8 @@ def _(mo):
 @app.cell
 def _(mo):
     mo.md(r"""
-    **Votre réponse :** ...
+    **Votre réponse :**
+    Non, elle fait moins bien : 1.54°C d'erreur moyenne vs 1.27°C pour la naïve. Je m'attendais à l'inverse, car l'étape 2 montrait un cycle journalier bien visible. On peut donner pour explication qu ela température change beaucoup d'un jour à l'autre (environ 1.5° à la même heure). La prévision saisonnière recopie la veille, donc elle part d'un niveau qui n'est plus le bon. La naïve part de la dernière mesure, ce qui peut la rendre meilleure pour les premières heures
     """)
     return
 
@@ -488,7 +501,7 @@ def _(mo):
 
 
 @app.cell
-def _(nn, torch):
+def _(nn):
     class ConvCausale(nn.Module):
         def __init__(self, canaux_entree, canaux_sortie, noyau, dilatation):
             super().__init__()
@@ -497,8 +510,9 @@ def _(nn, torch):
 
         def forward(self, x):  # x : (lot, canaux, temps)
             """Convolution qui conserve la longueur et ne regarde jamais le futur."""
-            # TODO 4
-            raise NotImplementedError("À compléter")
+            x = nn.functional.pad(x, (self.marge, 0))
+            return self.conv(x)
+
     return (ConvCausale,)
 
 
@@ -558,8 +572,7 @@ def _(mo):
 @app.function
 def decouper_en_patches(x, taille, pas):
     """(lot, longueur) -> (lot, n_patches, taille)."""
-    # TODO 5
-    raise NotImplementedError("À compléter")
+    return x.unfold(1, taille, pas)
 
 
 @app.cell(hide_code=True)
@@ -619,8 +632,9 @@ def _(nn):
 
         def forward(self, x):  # x : (lot, longueur)
             """Le modèle interne prédit des écarts par rapport à la dernière valeur observée."""
-            # TODO 6
-            raise NotImplementedError("À compléter")
+            dernier = x[:, -1:] #dernière valeur de chaque fenêtre
+            return self.modele(x - dernier) + dernier
+
     return (PrevisionNormalisee,)
 
 
@@ -769,9 +783,11 @@ def _(mo):
     mo.md(r"""
     **Votre réponse :**
 
-    1. ...
-    2. ...
-    3. ...
+    1. Sans normalisation par fenêtre, aucun réseau ne bat la prévision naïve (1.269°C) : ils font entre 1.756 °C (LSTM) et 2.294°C (PatchTST). Avec la normalisation, les trois la battent, entre 1.163 et 1.191 °C. Le prétraitement compte donc bien plus que l'architecture : la normalisation fait gagner de 0.6 à 1.1 °C selon le réseau, alors que changer de réseau ne change que 0.03 °C une fois normalisé. Entraîner plus longtemps ne règle pas le problème : sans normalisation, passer de 6 à 12 époques fait même empirer le TCN (de 1.459 à 1.814°C) et PatchTST (de 1.662 à 2.294 °C). C'est logique, car sans normalisation les réseaux prévoient des températures trop élevées, puisqu'ils ont appris sur une période plus chaude.
+
+    2. C'est la régression linéaire Ridge, avec 1.146 °C d'erreur. Elle n'a que 2 328 paramètres et s'entraîne en 0.01 seconde. Les réseaux ont entre 18 712 et 85 656 paramètres et demandent de 7 à 10 secondes d'entraînement, soit plusieurs centaines de fois plus, pour un résultat un peu moins bon : 1.163 °C pour le meilleur, le LSTM. Sur ce problème, un modèle plus gros ne sert à rien
+
+    3. Non. Avec la normalisation par fenêtre, c'est même le moins bon des trois : 1.191 °C pour le Transformer (PatchTST), contre 1.170 °C pour le TCN et 1.163 °C pour le LSTM. Il est pourtant le plus gros, avec 85 656 paramètres, trois à cinq fois plus que les autres. Un Transformer a besoin de beaucoup d'exemples pour bien apprendre, et ici il n'a qu'une seule série et un an de données. J'imagine qu'il pourrait prendre l'avantage avec plusieurs années de données, des centaines de séries apprises ensemble,
     """)
     return
 
@@ -902,8 +918,16 @@ def _(mo):
 def _(torch):
     def erreur_reconstruction(modele, X):
         """Une erreur quadratique moyenne par fenêtre : tableau numpy de forme (N,)."""
-        # TODO 7
-        raise NotImplementedError("À compléter")
+    
+        parametre = next(modele.parameters(), None) # None si le modèle n'a aucun paramètre
+        appareil = parametre.device if parametre is not None else "cpu"
+        x = torch.tensor(X, dtype=torch.float32, device=appareil)
+        with torch.no_grad():
+            reconstruction = modele(x)
+            erreurs = ((x - reconstruction) ** 2).mean(dim=(1, 2))
+        return erreurs.cpu().numpy()
+
+
     return (erreur_reconstruction,)
 
 
@@ -930,17 +954,21 @@ def _(mo):
     return
 
 
-@app.cell
-def _(np):
-    def precision_rappel(scores, etiquettes, seuil):
-        """Renvoie (precision, rappel) pour les alertes scores > seuil."""
-        # TODO 8
-        raise NotImplementedError("À compléter")
-    return (precision_rappel,)
+@app.function
+def precision_rappel(scores, etiquettes, seuil):
+    """Renvoie (precision, rappel) pour les alertes scores > seuil."""
+    
+    alertes = scores > seuil
+    anomalies = etiquettes == 1
+    justes = (alertes & anomalies).sum() # alertes qui sont de vrais anomalies
+    precision = justes / alertes.sum() if alertes.sum() > 0 else 0.0
+    rappel = justes / anomalies.sum() if anomalies.sum() > 0 else 0.0
+    
+    return precision, rappel
 
 
 @app.cell(hide_code=True)
-def _(mo, precision_rappel, tests, tp):
+def _(mo, tests, tp):
     ok_todo8, _affichage = tp.verifier(tests.tests_precision_rappel(precision_rappel), mo)
     _affichage
     return (ok_todo8,)
@@ -970,7 +998,6 @@ def _(
     ok_todo7,
     ok_todo8,
     plt,
-    precision_rappel,
     tp,
     y_anomalie,
 ):
@@ -1027,7 +1054,6 @@ def _(
     np,
     ok_todo8,
     plt,
-    precision_rappel,
     scores_anomalie,
     scores_validation,
     seuil_centile,
@@ -1114,12 +1140,19 @@ def _(mo):
 
     1. Quel seuil retiendriez-vous si une panne de transformateur coûte 50 fois plus cher qu'un déplacement
        inutile ? Et si l'équipe ne peut traiter que deux alertes par semaine ?
+
+    -> Prendre le centile 50 est moins risqué si une panne coûte 50x plus cher : mieux vaut se déplacer pour rien que rater une panne (on détecte 75% des anomalies c'est le meilleur). Par contre si l'équipe ne peut traiter que deux alertes par semaine, il faut un seuil bien plus haut : sur les 17 semaines, cela fait environ 34 alertes. Au centile 85, la validation donne 36 alertes (23 fausses et 13 vraies), soit à peu près deux par semaine. En contrepartie, on ne détecte plus que 20 % des anomalies du test (12 sur 60), avec 7 fausses alertes.
+
     2. Le seuil choisi sur la validation donne-t-il, sur le test, les fausses alertes et les oublis que vous
        attendiez ? Les scores se répartissent-ils de la même façon sur les deux périodes ? Si ce n'est pas le
        cas, que faudrait-il prévoir pour un système qui reste en service plusieurs mois ?
+
+    -> Non. Au centile 50, on rate 7 anomalies sur la validation mais 15 sur le test. Les scores ne se répartissent pas pareil : le score médian est presque le même (0.081 et 0.077), mais les scores élevés sont plus bas sur le test. Le seuil fixé sur la validation devient donc trop haut, et des anomalies passent en dessous. Pour un système en service plusieurs mois, il faudrait recalculer le seuil régulièrement avec des données récentes, surveiller le nombre d'alertes et réentraîner le modèle quand les scores changent
+
+
     3. Quels types d'anomalies injectées sont les plus difficiles à détecter, et pourquoi ?
 
-    ...
+    -> Le capteur figé : il renvoie toujours la même valeur, et cette valeur est normale, l'autoencodeur la reproduit donc bien, et aucune alerte ne part (40 % détectés au centile 50). Le pic et le bruit sont difficiles dès que le seuil est plus haut, car le score est une moyenne sur 48 heures et 7 capteurs (un pic de 2 heures sur un seul capteur la change très peu).
     """)
     return
 
