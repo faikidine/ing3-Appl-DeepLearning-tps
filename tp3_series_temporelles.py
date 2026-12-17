@@ -1186,14 +1186,14 @@ def _(mo):
     | Rubrique | Prévision de la température | Détection d'anomalies |
     |---|---|---|
     | Problème métier | Anticiper une surchauffe du transformateur | Alerter l'opérateur sur un comportement anormal |
-    | Baseline classique et son score | ... | ... |
-    | Modèle retenu et pourquoi | ... | ... |
-    | Métrique principale et score obtenu | ... | ... |
-    | Seuil ou réglage retenu, justification métier | ... | ... |
-    | Coût (entraînement, inférence, matériel) | ... | ... |
-    | Principaux cas d'échec | ... | ... |
-    | Le deep learning est-il justifié ici ? | ... | ... |
-    | Déployable en l'état ? Sinon, que manque-t-il ? | ... | ... |
+    | Baseline classique et son score | Naïve 1.269°C ; Ridge 1.146°C | ACP : AP 0.445 ; Isolation Forest : 0.307 ; hasard : 0.25 |
+    | Modèle retenu et pourquoi | Ridge : la meilleure erreur et le plus simple | Autoencodeur : meilleure AP et meilleur F1 |
+    | Métrique principale et score obtenu | MAE au test : 1.146 °C | AP au test : 0.557 (F1 0.619) |
+    | Seuil ou réglage retenu, justification métier | 96 h de passé pour 24 h ; normalisation par fenêtre obligatoire pour les réseaux | Centile 50 de la validation si une panne coûte 50 déplacements : rappel 75 %, précision 43 % |
+    | Coût (entraînement, inférence, matériel) | ≈ 0.01 s, 2 328 paramètres, CPU | Entraînement court sur CPU |
+    | Principaux cas d'échec | Changement de niveau : sans normalisation par fenêtre, les réseaux montent à 1.756 – 2.294 °C (période d'entraînement plus chaude que test) | Capteur figé : 40 % des fenêtres détectées au centile 50, 7 % au centile 85. Seuil qui ne se transporte pas : 7 anomalies manquées sur la validation, 15 sur le test |
+    | Le deep learning est-il justifié ici ? | Non, Ridge fait mieux que les trois | Oui, avec réserve : + 0.11 d'AP sur l'ACP, gain moyen |
+    | Déployable en l'état ? Sinon, que manque-t-il ? | Presque : il faut suivre l'erreur et réentraîner quand le niveau change | Non : 57 % de fausses alertes au seuil retenu (vraies pannes nécessaires pour valider) |
     """)
     return
 
@@ -1216,7 +1216,9 @@ def _(mo):
     classique a-t-elle fait jeu égal ou mieux ? Proposez une règle pratique pour décider, au début d'un
     projet, s'il faut investir dans un réseau de neurones.
 
-    ...
+    -> Le deep learning a nettement gagné sur les images : 84.1 % contre 10.1 % sur le test pour les races au TD 1, et au TD 2, YOLO trouve 51 % des personnes sans casque sur le test, alors que le seuillage de couleur ne peut pas les détecter du tout. Pour les anomalies, il gagne de peu (AP de 0.557 contre 0.445 pour l'ACP). Pour prévoir la température, la méthode classique fait mieux (1.146 °C contre 1.163 °C pour le meilleur réseau).
+
+    S'il faut une règle : commencer par une méthode simple pour avoir un score à battre. (Avec des images, du son ou du texte,essayer ensuite un réseau. Avec une seule série ou un petit tableau, on peut souvent garder la méthode simple, sauf si le réseau fait nettement mieux (car souvent +couteux en train ou temps d'inférence sans grand gains)
     """)
     return
 
