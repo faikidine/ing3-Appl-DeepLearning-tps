@@ -834,7 +834,7 @@ def _(mo, np, plt, serie_te, serie_tr, serie_va, tp):
         _fig,
         tp.tableau(evenements, mo),
     ])
-    return A_te, A_tr, A_va, y_anomalie, y_anomalie_va
+    return A_te, A_tr, A_va, evenements, y_anomalie, y_anomalie_va
 
 
 @app.cell(hide_code=True)
@@ -1154,6 +1154,21 @@ def _(mo):
 
     -> Le capteur figé : il renvoie toujours la même valeur, et cette valeur est normale, l'autoencodeur la reproduit donc bien, et aucune alerte ne part (40 % détectés au centile 50). Le pic et le bruit sont difficiles dès que le seuil est plus haut, car le score est une moyenne sur 48 heures et 7 capteurs (un pic de 2 heures sur un seul capteur la change très peu).
     """)
+    return
+
+
+@app.cell
+def _(evenements, np, scores_anomalie, scores_validation):
+    _s, _sv = scores_anomalie["Autoencodeur (deep learning)"], scores_validation
+    _debut = np.arange(len(_s)) * 12 # heure début de chaque fenêtre
+    for _type in ["pic", "capteur figé", "dérive", "bruit"]:
+        _touche = np.zeros(len(_s), bool)
+        for _e in evenements:
+            if _e["type"] == _type:
+                _touche |= (_debut < _e["début"] + _e["durée"]) & (_debut + 48 > _e["début"])
+        print(_type, "score médian", np.median(_s[_touche]).round(3),
+              "| détectées au centile 50 :", (_s[_touche] > np.percentile(_sv, 50)).mean().round(2),
+              "| au centile 85 :", (_s[_touche] > np.percentile(_sv, 85)).mean().round(2))
     return
 
 
